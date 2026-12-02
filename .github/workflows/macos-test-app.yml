@@ -1,0 +1,85 @@
+name: macOS Test App
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/macos-test-app]
+    paths:
+      - apps/overlay/**
+      - .github/workflows/macos-test-app.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS ${{ matrix.arch }} test app
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/overlay
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/overlay/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Obtain existing public Firebase client configuration
+        run: >-
+          curl --fail --location --proto '=https' --tlsv1.2 --retry 3
+          https://gureum-chat.web.app/firebase-config.js
+          --output renderer/firebase-config.js
+      - name: Run tests
+        run: npm test
+      - name: Build and ad-hoc sign the app
+        run: npm run build:mac:app -- ${{ matrix.arch }}
+      - name: Check the ZIP preserves an executable app and framework symlinks
+        env:
+          APP_ARCH: ${{ matrix.arch }}
+        run: |
+          check_dir="$(mktemp -d)"
+          ditto -x -k "dist/GuruemChatOverlay-mac-${APP_ARCH}.zip" "$check_dir"
+          test -x "$check_dir/GuruemChatOverlay.app/Contents/MacOS/GuruemChatOverlay"
+          test -L "$check_dir/GuruemChatOverlay.app/Contents/Frameworks/Electron Framework.framework/Versions/Current"
+          codesign --verify --deep --strict --verbose=2 "$check_dir/GuruemChatOverlay.app"
+      - name: Smoke-launch native app without connecting to the live chat room
+        env:
+          APP_ARCH: ${{ matrix.arch }}
+        run: |
+          if [ "$APP_ARCH" = arm64 ]; then
+            app_dir="dist/mac-arm64/GuruemChatOverlay.app"
+          else
+            app_dir="dist/mac/GuruemChatOverlay.app"
+          fi
+          "$app_dir/Contents/MacOS/GuruemChatOverlay" --host-resolver-rules="MAP * ~NOTFOUND" > "$RUNNER_TEMP/gureum-smoke.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          sleep 5
+          if ! kill -0 "$app_pid" 2>/dev/null; then
+            cat "$RUNNER_TEMP/gureum-smoke.log"
+            exit 1
+          fi
+          echo "Native process stayed running; presentation behavior still requires manual testing."
+      - name: Upload app ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          name: GuruemChatOverlay-mac-${{ matrix.arch }}
+          path: apps/overlay/dist/GuruemChatOverlay-mac-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

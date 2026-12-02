@@ -5,8 +5,9 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test renderer/*.test.mjs",
+    "test": "node --test renderer/*.test.mjs scripts/*.test.mjs",
     "build:icon": "node scripts/build-icon.js",
+    "build:mac:app": "node scripts/build-mac-app.js",
     "dist": "electron-builder --win"
   },
   "build": {
@@ -31,6 +32,11 @@
           ]
         }
       ]
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.utilities",
+      "target": "dir"
     },
     "files": [
       "main.js",
